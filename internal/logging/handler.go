@@ -3,39 +3,43 @@ package logging
 
 import (
 	"context"
+	"io"
 	"log/slog"
 
 	"github.com/go-chi/chi/v5/middleware"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Handler defines a structured log handler
-type Handler struct {
+// NewHandler returns conductor's log handler
+func NewHandler(out io.Writer) slog.Handler {
+	return handler{Handler: slog.NewJSONHandler(out, nil)}
+}
+
+// handler adds the attributes of the HTTP request being served and the current
+// trace and span IDs
+type handler struct {
 	slog.Handler
 }
 
-// Handle structured logging
-func (h Handler) Handle(ctx context.Context, record slog.Record) error {
+func (h handler) Handle(ctx context.Context, record slog.Record) error {
 	if entry, ok := ctx.Value(middleware.LogEntryCtxKey).(LogEntry); ok {
 		record.AddAttrs(entry.attrs...)
 	}
 
 	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
 		record.AddAttrs(
-			slog.String("traceID", sc.TraceID().String()),
-			slog.String("spanID", sc.SpanID().String()),
+			slog.String("trace_id", sc.TraceID().String()),
+			slog.String("span_id", sc.SpanID().String()),
 		)
 	}
 
 	return h.Handler.Handle(ctx, record)
 }
 
-// WithAttrs configures a handler with attributes
-func (h Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return Handler{Handler: h.Handler.WithAttrs(attrs)}
+func (h handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return handler{Handler: h.Handler.WithAttrs(attrs)}
 }
 
-// WithGroup configures a handler for a group
-func (h Handler) WithGroup(name string) slog.Handler {
-	return Handler{Handler: h.Handler.WithGroup(name)}
+func (h handler) WithGroup(name string) slog.Handler {
+	return handler{Handler: h.Handler.WithGroup(name)}
 }

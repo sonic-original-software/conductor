@@ -19,8 +19,8 @@ import (
 
 	"git.sonicoriginal.software/conductor/internal/github"
 	"git.sonicoriginal.software/conductor/internal/logging"
+	"git.sonicoriginal.software/conductor/internal/telemetry"
 	"git.sonicoriginal.software/conductor/internal/tenant"
-	"git.sonicoriginal.software/conductor/internal/tracing"
 )
 
 type config struct {
@@ -29,13 +29,11 @@ type config struct {
 
 func main() {
 	serviceCtx := context.Background()
-	slog.SetDefault(slog.New(logging.Handler{
-		Handler: slog.NewJSONHandler(os.Stdout, nil),
-	}))
+	slog.SetDefault(slog.New(logging.NewHandler(os.Stdout)))
 
-	shutdownTracing, err := tracing.Init(serviceCtx)
+	shutdownTelemetry, err := telemetry.Init(serviceCtx)
 	if err != nil {
-		slog.Error("failed to initialize tracing", "error", err)
+		slog.Error("failed to initialize telemetry", "error", err)
 		os.Exit(1)
 	}
 
@@ -106,10 +104,10 @@ func main() {
 
 	wg.Wait()
 
-	tracingCtx, cancel := context.WithTimeout(serviceCtx, 5*time.Second)
+	telemetryCtx, cancel := context.WithTimeout(serviceCtx, 5*time.Second)
 	defer cancel()
 
-	if err := shutdownTracing(tracingCtx); err != nil {
-		slog.Error("failed to shut down tracing", "error", err)
+	if err := shutdownTelemetry(telemetryCtx); err != nil {
+		slog.Error("failed to shut down telemetry", "error", err)
 	}
 }
