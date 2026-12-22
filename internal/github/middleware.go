@@ -1,3 +1,4 @@
+//revive:disable:package-comments
 package github
 
 import (
@@ -12,25 +13,26 @@ import (
 
 const maxWebhookBodyBytes = 25 << 20
 
-type WebhookVerifier struct {
-	Secret []byte
-	Next   http.Handler
-}
+// VerifyWebhook handles verifying github webhook secrets
+func VerifyWebhook(webhookSecret []byte) func(next http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes)
 
-func (v *WebhookVerifier) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes)
-	payload, err := go_github.ValidatePayload(r, v.Secret)
-	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
-		return
+			payload, err := go_github.ValidatePayload(r, webhookSecret)
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
+				http.Error(w, "payload too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+
+			if err != nil {
+				slog.ErrorContext(r.Context(), "invalid signature", "error", err)
+				http.Error(w, "invalid signature", http.StatusUnauthorized)
+				return
+			}
+
+			r.Body = io.NopCloser(bytes.NewReader(payload))
+			next.ServeHTTP(w, r)
+		})
 	}
-
-	if err != nil {
-		slog.ErrorContext(r.Context(), "invalid signature", "error", err)
-		http.Error(w, "invalid signature", http.StatusUnauthorized)
-		return
-	}
-
-	r.Body = io.NopCloser(bytes.NewReader(payload))
-	v.Next.ServeHTTP(w, r)
 }

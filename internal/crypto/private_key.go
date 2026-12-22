@@ -1,4 +1,5 @@
-package github
+//revive:disable:package-comments
+package crypto
 
 import (
 	"crypto/rsa"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 )
 
+// ParsePrivateKey to parse a private key
 func ParsePrivateKey(pemBytes []byte) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {

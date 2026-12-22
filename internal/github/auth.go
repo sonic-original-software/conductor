@@ -1,3 +1,4 @@
+//revive:disable:package-comments
 package github
 
 import (
@@ -8,20 +9,24 @@ import (
 	"net/http"
 
 	go_github "github.com/google/go-github/v93/github"
+
+	"git.sonicoriginal.software/conductor/internal/crypto"
 )
 
+// AppAuth holds a GitHub App's authentication data
 type AppAuth struct {
 	GHClient   *go_github.Client
 	ClientID   string
 	PrivateKey *rsa.PrivateKey
 }
 
+// InstallationClient generates a freshly authenticated github client
 func (app AppAuth) InstallationClient(
 	ctx context.Context,
 	installationID int64,
 	repoID int64,
 ) (*go_github.Client, error) {
-	appJWT, err := signAppJWT(app.ClientID, app.PrivateKey)
+	appJWT, err := crypto.SignJWT(app.ClientID, app.PrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("sign app jwt: %w", err)
 	}

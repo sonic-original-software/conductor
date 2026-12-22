@@ -1,4 +1,5 @@
-package github
+//revive:disable:package-comments
+package crypto
 
 import (
 	"crypto"
@@ -10,7 +11,8 @@ import (
 	"time"
 )
 
-func signAppJWT(appID string, key *rsa.PrivateKey) (string, error) {
+// SignJWT creates a signed JWT
+func SignJWT(appID string, key *rsa.PrivateKey) (string, error) {
 	now := time.Now().Unix()
 
 	headerJSON := `{"alg":"RS256","typ":"JWT"}`

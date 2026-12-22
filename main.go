@@ -1,3 +1,4 @@
+//revive:disable:package-comments
 package main
 
 import (
@@ -11,78 +12,79 @@ import (
 	"syscall"
 	"time"
 
-	go_github "github.com/google/go-github/v93/github"
+	"github.com/caarlos0/env/v11"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"git.sonicoriginal.software/conductor/internal/github"
-	"git.sonicoriginal.software/conductor/internal/health"
+	"git.sonicoriginal.software/conductor/internal/logging"
+	"git.sonicoriginal.software/conductor/internal/tenant"
+	"git.sonicoriginal.software/conductor/internal/tracing"
 )
+
+type config struct {
+	Port string `env:"PORT" envDefault:"8080"`
+}
 
 func main() {
 	serviceCtx := context.Background()
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	slog.SetDefault(logger)
+	slog.SetDefault(slog.New(logging.Handler{
+		Handler: slog.NewJSONHandler(os.Stdout, nil),
+	}))
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
-	webhookSecret := []byte(os.Getenv("GITHUB_WEBHOOK_SECRET"))
-	clientID := os.Getenv("GITHUB_APP_CLIENT_ID")
-	rawKey := os.Getenv("GITHUB_APP_PRIVATE_KEY")
-	if len(webhookSecret) == 0 || clientID == "" || rawKey == "" {
-		slog.Error("GITHUB_WEBHOOK_SECRET, GITHUB_APP_CLIENT_ID, and GITHUB_APP_PRIVATE_KEY are required")
-		os.Exit(1)
-	}
-
-	privateKey, err := github.ParsePrivateKey([]byte(rawKey))
+	shutdownTracing, err := tracing.Init(serviceCtx)
 	if err != nil {
-		slog.Error("invalid GITHUB_APP_PRIVATE_KEY", "err", err)
+		slog.Error("failed to initialize tracing", "error", err)
 		os.Exit(1)
 	}
 
-	ghClient, err := go_github.NewClient(go_github.WithTimeout(10 * time.Second))
+	cfg, err := env.ParseAs[config]()
 	if err != nil {
-		slog.Error("unable to create github client", "err", err)
+		slog.Error("invalid service configuration", "error", err)
 		os.Exit(1)
 	}
 
-	appAuth := &github.AppAuth{GHClient: ghClient, ClientID: clientID, PrivateKey: privateKey}
+	ghcfg, err := env.ParseAs[github.Config]()
+	if err != nil {
+		slog.Error("invalid github configuration", "error", err)
+		os.Exit(1)
+	}
+
 	var wg sync.WaitGroup
-	ghEventMonitor := github.EventMonitor{
-		Auth:       appAuth,
-		ServiceCtx: serviceCtx,
-		WG:         &wg,
-		OnInstallation: func(ctx context.Context, change github.InstallationChange) {
-			slog.InfoContext(ctx, "installation change", "action", change.Action, "id", change.InstallationID, "account", change.Account)
-		},
-		OnBuild: func(ctx context.Context, _ *go_github.Client, trigger *github.BuildTrigger) {
-			slog.InfoContext(ctx, "build triggered", "repo", trigger.RepoFullName, "ref", trigger.Ref, "sha", trigger.HeadSHA)
-		},
+
+	githubEventHandler, err := github.RegisterHandler(
+		serviceCtx, &ghcfg, &wg, tenant.Provision, tenant.Deprovision, tenant.Build)
+	if err != nil {
+		slog.Error("could not create github service", "error", err)
+		os.Exit(1)
 	}
 
-	mux := http.NewServeMux()
+	r := chi.NewRouter()
+	r.Use(middleware.Heartbeat("/healthz"))
+	r.Use(middleware.Heartbeat("/readyz"))
+	r.Use(middleware.RequestID)
+	r.Use(otelhttp.NewMiddleware("", otelhttp.WithRouteTracking()))
+	r.Use(middleware.RequestLogger(logging.LogFormatter{}))
+	r.Use(middleware.Recoverer)
+	r.Use(middleware.ClientIPFromHeader("CF-Connecting-IP"))
+	r.Use(middleware.Timeout(60 * time.Second))
+	r.Use(otelhttp.RouteMiddleware)
 
-	mux.HandleFunc("GET /healthz", health.ServeHTTP)
-	mux.HandleFunc("GET /readyz", health.ServeHTTP)
-
-	mux.Handle("POST /github/events", &github.WebhookVerifier{
-		Secret: webhookSecret,
-		Next:   &ghEventMonitor,
-	})
-
-	srv := &http.Server{
-		Addr:              ":" + port,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	r.With(
+		github.VerifyWebhook([]byte(ghcfg.WebhookSecret)),
+	).Post("/github/events", githubEventHandler)
 
 	ctx, stop := signal.NotifyContext(serviceCtx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	srv := &http.Server{
+		Addr: "0.0.0.0" + ":" + cfg.Port, Handler: r,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	go func() {
 		slog.Info("conductor listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -101,5 +103,13 @@ func main() {
 		slog.Error("shutdown error", "err", err)
 		os.Exit(1)
 	}
+
 	wg.Wait()
+
+	tracingCtx, cancel := context.WithTimeout(serviceCtx, 5*time.Second)
+	defer cancel()
+
+	if err := shutdownTracing(tracingCtx); err != nil {
+		slog.Error("failed to shut down tracing", "error", err)
+	}
 }
