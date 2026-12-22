@@ -2,6 +2,17 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## 0.2.0 - 2026-12-22
+#### Features
+- observability - (9074fd2) - Nathan Blair
+#### Documentation
+- update architecture - (0a7c0fd) - Nathan Blair
+- add architecture - (041ad98) - Nathan Blair
+#### Refactoring
+- preparing for observability - (5f3177e) - Nathan Blair
+
+- - -
+
 ## 0.1.0 - 2026-12-20
 #### Features
 - initial release - (fb55d66) - Nathan Blair
