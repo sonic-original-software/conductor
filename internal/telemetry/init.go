@@ -4,11 +4,15 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
+	"time"
 	"uuid"
 
-	"go.opentelemetry.io/contrib/exporters/autoexport"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	"go.opentelemetry.io/otel/sdk/trace"
@@ -16,6 +20,10 @@ import (
 
 // Init registers the global trace and metric providers
 func Init(ctx context.Context) (func(context.Context) error, error) {
+	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(err error) {
+		slog.Error("opentelemetry error", "error", err)
+	}))
+
 	res, err := resource.Merge(
 		resource.NewSchemaless(attribute.String("service.instance.id", uuid.New().String())),
 		resource.Default(),
@@ -24,12 +32,20 @@ func Init(ctx context.Context) (func(context.Context) error, error) {
 		return nil, err
 	}
 
-	spanExporter, err := autoexport.NewSpanExporter(ctx)
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             http.ProxyFromEnvironment,
+			DisableKeepAlives: true,
+		},
+	}
+
+	spanExporter, err := otlptracehttp.New(ctx, otlptracehttp.WithHTTPClient(client))
 	if err != nil {
 		return nil, err
 	}
 
-	metricReader, err := autoexport.NewMetricReader(ctx)
+	metricExporter, err := otlpmetrichttp.New(ctx, otlpmetrichttp.WithHTTPClient(client))
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +57,7 @@ func Init(ctx context.Context) (func(context.Context) error, error) {
 
 	meterProvider := metric.NewMeterProvider(
 		metric.WithResource(res),
-		metric.WithReader(metricReader),
+		metric.WithReader(metric.NewPeriodicReader(metricExporter)),
 	)
 
 	otel.SetTracerProvider(tracerProvider)
